@@ -787,3 +787,96 @@ edit(E, "    public boolean processSendingText(CharSequence text, boolean notify
     private boolean temySendText(CharSequence text, boolean notify, int scheduleDate, int scheduleRepeatPeriod, long payStars) {
 ''')
 print("Smooth, konfeti, teks gaya sukses")
+
+# ===== Judul atas "Temygram" (layar utama pakai gambar logo, bukan teks) =====
+S_CELL = J + "ui/Stories/DialogStoriesCell.java"
+edit(S_CELL, "        telegramLogoView.setImageResource(R.drawable.telegram_logo_2);\n",
+     "        telegramLogoView.setImageDrawable(org.telegram.ui.TemyUI.titleLogo());\n")
+edit(S_CELL, "addView(telegramLogoView, LayoutHelper.createFrame(90, 22));", "addView(telegramLogoView, LayoutHelper.createFrame(132, 24));")
+edit(S_CELL, "telegramLogoView.setContentDescription(getString(R.string.AppName));", 'telegramLogoView.setContentDescription("Temygram");')
+# nama jangan ketimpa paket bahasa dari server
+edit(D, "SpannableStringBuilder ssb = new SpannableStringBuilder(getString(R.string.AppName));", 'SpannableStringBuilder ssb = new SpannableStringBuilder("Temygram");')
+print("Judul Temygram sukses")
+
+# ===== Ikon aplikasi di samping judul =====
+edit(J + "ui/TemyUI.java", "    // Tebakan kasar dari urutan ID, bukan data resmi\n", """    private static Bitmap appIcon() {
+        return BitmapFactory.decodeResource(ApplicationLoader.applicationContext.getResources(), org.telegram.messenger.R.mipmap.temy_fg);
+    }
+
+    private static void drawIcon(Canvas canvas, Bitmap icon, float left, float top, float size) {
+        Paint p = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
+        BitmapShader shader = new BitmapShader(icon, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP);
+        Matrix m = new Matrix();
+        // ambil bagian tengah gambar supaya wajahnya penuh di lingkaran
+        float s = size * 1.35f / icon.getWidth();
+        m.setScale(s, s);
+        m.postTranslate(left - size * 0.175f, top - size * 0.175f);
+        shader.setLocalMatrix(m);
+        p.setShader(shader);
+        canvas.drawCircle(left + size / 2, top + size / 2, size / 2, p);
+    }
+
+    // ikon kecil untuk judul berbentuk teks
+    public static Drawable smallIcon() {
+        int size = org.telegram.messenger.AndroidUtilities.dp(24);
+        Bitmap out = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888);
+        drawIcon(new Canvas(out), appIcon(), 0, 0, size);
+        Drawable d = new android.graphics.drawable.BitmapDrawable(ApplicationLoader.applicationContext.getResources(), out);
+        d.setBounds(0, 0, size, size);
+        return d;
+    }
+
+    // ikon + tulisan Temygram untuk layar utama; warna tema hanya mengenai tulisan
+    public static Drawable titleLogo() {
+        final Bitmap icon = appIcon();
+        final int width = org.telegram.messenger.AndroidUtilities.dp(132);
+        final int height = org.telegram.messenger.AndroidUtilities.dp(24);
+        final Paint text = new Paint(Paint.ANTI_ALIAS_FLAG);
+        text.setColor(0xffffffff);
+        text.setTypeface(org.telegram.messenger.AndroidUtilities.bold());
+        text.setTextSize(org.telegram.messenger.AndroidUtilities.dp(20));
+        final float room = width - height - org.telegram.messenger.AndroidUtilities.dp(7);
+        if (text.measureText("Temygram") > room) {
+            text.setTextSize(text.getTextSize() * room / text.measureText("Temygram"));
+        }
+        return new Drawable() {
+            @Override
+            public void draw(Canvas canvas) {
+                Rect b = getBounds();
+                drawIcon(canvas, icon, b.left, b.top, height);
+                canvas.drawText("Temygram", b.left + height + org.telegram.messenger.AndroidUtilities.dp(7), b.top + height * 0.78f, text);
+            }
+
+            @Override
+            public int getIntrinsicWidth() {
+                return width;
+            }
+
+            @Override
+            public int getIntrinsicHeight() {
+                return height;
+            }
+
+            @Override
+            public void setAlpha(int alpha) {
+                text.setAlpha(alpha);
+            }
+
+            @Override
+            public void setColorFilter(ColorFilter filter) {
+                text.setColorFilter(filter);
+                invalidateSelf();
+            }
+
+            @Override
+            public int getOpacity() {
+                return PixelFormat.TRANSLUCENT;
+            }
+        };
+    }
+
+    // Tebakan kasar dari urutan ID, bukan data resmi
+""")
+edit(D, 'SpannableStringBuilder ssb = new SpannableStringBuilder("Temygram");\n',
+     'SpannableStringBuilder ssb = new SpannableStringBuilder("  Temygram");\n                ssb.setSpan(new ImageSpan(TemyUI.smallIcon()), 0, 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);\n')
+print("Ikon judul sukses")
