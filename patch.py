@@ -530,3 +530,17 @@ edit(A, "            boolean passivePreview = inPreviewMode && previewMenu == nu
 """)
 edit(A, "        float lastY, startY;\n", "        float lastY, startY;\n        private float temyDownY = -1;\n")
 print("Haptic Peek sukses")
+
+# ===== Package sendiri supaya bisa berdampingan =====
+import json, copy
+NEW_PACKAGE = "com.temygram.app"
+edit("gradle.properties", "APP_PACKAGE=org.telegram.messenger\n", f"APP_PACKAGE={NEW_PACKAGE}\n")
+edit("TMessagesProj_App/build.gradle", '            applicationIdSuffix ".beta"\n', "")
+for rel in ("TMessagesProj_App/google-services.json", "TMessagesProj/google-services.json"):
+    f = root / rel
+    data = json.loads(f.read_text(encoding="utf-8"))
+    client = copy.deepcopy(data["client"][0])
+    client["client_info"]["android_client_info"]["package_name"] = NEW_PACKAGE
+    data["client"].append(client)
+    f.write_text(json.dumps(data, indent=2), encoding="utf-8")
+print("Package baru:", NEW_PACKAGE)
