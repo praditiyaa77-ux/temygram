@@ -719,3 +719,71 @@ edit(D, "    private void temyChatById() {\n", """    private void temyAutoReply
     private void temyChatById() {
 """)
 print("Balas otomatis sukses")
+
+# ===== Haptic Peek lebih smooth (gaya iOS) =====
+edit(A, "float duration = preview && open ? 190.0f : 150.0f;", "float duration = preview && open ? 320.0f : 180.0f;")
+edit(A, """                        containerView.setScaleX(0.7f + 0.3f * interpolated);
+                        containerView.setScaleY(0.7f + 0.3f * interpolated);
+                        if (previewMenu != null) {""", """                        containerView.setScaleX(0.55f + 0.45f * interpolated);
+                        containerView.setScaleY(0.55f + 0.45f * interpolated);
+                        if (previewMenu != null) {""")
+edit(A, "previewBackgroundDrawable.setAlpha((int) (0x2e * clampedInterpolated));", "previewBackgroundDrawable.setAlpha((int) (0x55 * clampedInterpolated));")
+edit(A, "boundsWithPaddingRoundRect(0, dp(menu == null ? 24 : 12))", "boundsWithPaddingRoundRect(0, dp(menu == null ? 34 : 30))")
+edit(D, "cell.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS,", "cell.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP,")
+
+# ===== Konfeti saat menyalin ID =====
+edit(P, """                AndroidUtilities.addToClipboard(getProfileIdText());
+""", """                AndroidUtilities.addToClipboard(getProfileIdText());
+                if (getParentActivity() instanceof LaunchActivity && ((LaunchActivity) getParentActivity()).getFireworksOverlay() != null) {
+                    ((LaunchActivity) getParentActivity()).getFireworksOverlay().start();
+                }
+""")
+
+# ===== Teks gaya: .tebal .lebar .balik .alay =====
+E = J + "ui/Components/ChatActivityEnterView.java"
+edit(E, "    public boolean processSendingText(CharSequence text, boolean notify, int scheduleDate, int scheduleRepeatPeriod, long payStars) {\n",
+        r'''    private static CharSequence temyStyle(CharSequence input) {
+        if (input == null) return null;
+        String s = input.toString();
+        int space = s.indexOf(' ');
+        if (space < 0) return input;
+        String cmd = s.substring(0, space);
+        if (!cmd.equals(".tebal") && !cmd.equals(".lebar") && !cmd.equals(".balik") && !cmd.equals(".alay")) return input;
+        String body = s.substring(space + 1);
+        final String flipped = "ɐqɔpǝɟƃɥᴉɾʞlɯuodbɹsʇnʌʍxʎz";
+        StringBuilder out = new StringBuilder();
+        int letter = 0;
+        for (int i = 0; i < body.length(); i++) {
+            char c = body.charAt(i);
+            if (cmd.equals(".tebal")) {
+                if (c >= 'A' && c <= 'Z') out.appendCodePoint(0x1D5D4 + c - 'A');
+                else if (c >= 'a' && c <= 'z') out.appendCodePoint(0x1D5EE + c - 'a');
+                else if (c >= '0' && c <= '9') out.appendCodePoint(0x1D7EC + c - '0');
+                else out.append(c);
+            } else if (cmd.equals(".lebar")) {
+                if (c == ' ') out.append('　');
+                else if (c > ' ' && c <= '~') out.append((char) (c + 0xFEE0));
+                else out.append(c);
+            } else if (cmd.equals(".balik")) {
+                char low = Character.toLowerCase(c);
+                out.insert(0, low >= 'a' && low <= 'z' ? flipped.charAt(low - 'a') : c);
+            } else {
+                int at = "aiueo".indexOf(Character.toLowerCase(c));
+                if (at == 0) out.append('4');
+                else if (at == 1) out.append('1');
+                else if (at == 4) out.append('0');
+                else out.append(letter++ % 2 == 0 ? Character.toUpperCase(c) : Character.toLowerCase(c));
+            }
+        }
+        // emoji di mode balik akan rusak, jadi kirim apa adanya
+        if (cmd.equals(".balik") && body.codePointCount(0, body.length()) != body.length()) return body;
+        return out.toString();
+    }
+
+    public boolean processSendingText(CharSequence text, boolean notify, int scheduleDate, int scheduleRepeatPeriod, long payStars) {
+        return temySendText(temyStyle(text), notify, scheduleDate, scheduleRepeatPeriod, payStars);
+    }
+
+    private boolean temySendText(CharSequence text, boolean notify, int scheduleDate, int scheduleRepeatPeriod, long payStars) {
+''')
+print("Smooth, konfeti, teks gaya sukses")
