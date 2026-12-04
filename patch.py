@@ -544,3 +544,178 @@ for rel in ("TMessagesProj_App/google-services.json", "TMessagesProj/google-serv
     data["client"].append(client)
     f.write_text(json.dumps(data, indent=2), encoding="utf-8")
 print("Package baru:", NEW_PACKAGE)
+
+# ===== Perbaikan: hasil galeri diteruskan dari MainTabsActivity =====
+edit(J + "ui/MainTabsActivity.java", "    @Override\n    public void onResume() {\n        super.onResume();\n        blur3_updateColors();",
+     """    @Override
+    public void onActivityResultFragment(int requestCode, int resultCode, android.content.Intent data) {
+        if (requestCode == 7741 && dialogsActivity != null) {
+            dialogsActivity.onActivityResultFragment(requestCode, resultCode, data);
+            return;
+        }
+        super.onActivityResultFragment(requestCode, resultCode, data);
+    }
+
+    @Override
+    public void onResume() {
+        super.onResume();
+        blur3_updateColors();""")
+edit(D, "if (resultCode == Activity.RESULT_OK && data != null && data.getData() != null && TemyUI.saveBackground(data.getData())) {\n                temyRefresh();\n            }",
+     """if (resultCode == Activity.RESULT_OK && data != null && data.getData() != null) {
+                boolean saved = TemyUI.saveBackground(data.getData());
+                if (saved) temyRefresh();
+                android.widget.Toast.makeText(getParentActivity(), saved ? "Background dipasang" : "Gagal membaca gambar", android.widget.Toast.LENGTH_SHORT).show();
+            }""")
+
+# judul layar chat: teks Temygram, bukan logo Telegram
+edit(D, "                ssb.setSpan(new ImageSpan(logoDrawable), 0, ssb.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);\n", "")
+print("Perbaikan background dan judul sukses")
+
+# ===== Perbaikan: layar blur nyangkut setelah Haptic Peek =====
+# swipe tutup hanya dari bagian atas, supaya scroll isi preview tidak ikut menutup
+edit(A, "temyDownY = ev.getRawY();", "temyDownY = ev.getRawY() < org.telegram.messenger.AndroidUtilities.displaySize.y * 0.2f ? ev.getRawY() : -1;")
+# pengaman: buang lapisan blur kalau preview sudah tidak ada
+edit(D, "        blurredView.setVisibility(View.VISIBLE);\n        checkUi_mainTabsVisible();\n    }\n",
+        """        blurredView.setVisibility(View.VISIBLE);
+        checkUi_mainTabsVisible();
+        AndroidUtilities.runOnUIThread(this::temyCheckBlur, 700);
+    }
+
+    private void temyCheckBlur() {
+        if (blurredView == null || blurredView.getVisibility() != View.VISIBLE) {
+            return;
+        }
+        if (parentLayout != null && parentLayout.isInPreviewMode()) {
+            AndroidUtilities.runOnUIThread(this::temyCheckBlur, 400);
+            return;
+        }
+        blurredView.setVisibility(View.GONE);
+        blurredView.setBackground(null);
+        checkUi_mainTabsVisible();
+    }
+""")
+
+# background di layar kontak
+C2 = J + "ui/ContactsActivity.java"
+edit(C2, "    public void onResume() {\n        super.onResume();\n",
+         "    public void onResume() {\n        super.onResume();\n        TemyUI.applyBackground(fragmentView);\n")
+print("Perbaikan blur dan background kontak sukses")
+
+# ===== Chat langsung via ID =====
+edit(D, '            io.add(R.drawable.msg_archive, "Arsipkan semua chat", this::temyArchiveAll);\n',
+        '            io.add(R.drawable.msg_archive, "Arsipkan semua chat", this::temyArchiveAll);\n            io.add(R.drawable.msg_openprofile, "Chat via ID", this::temyChatById);\n')
+edit(D, "    private void temyArchiveAll() {\n", """    private void temyChatById() {
+        final android.widget.EditText input = new android.widget.EditText(getParentActivity());
+        input.setHint("contoh: 123456789 atau -1001234567890");
+        input.setInputType(android.text.InputType.TYPE_CLASS_NUMBER | android.text.InputType.TYPE_NUMBER_FLAG_SIGNED);
+        input.setTextColor(getThemedColor(Theme.key_dialogTextBlack));
+        input.setHintTextColor(getThemedColor(Theme.key_dialogTextHint));
+        new org.telegram.ui.ActionBar.AlertDialog.Builder(getParentActivity())
+                .setTitle("Chat via ID")
+                .setView(input)
+                .setPositiveButton("Buka", (d, w) -> temyOpenId(input.getText().toString().trim()))
+                .setNegativeButton("Batal", null)
+                .show();
+    }
+
+    private void temyOpenId(String text) {
+        final long id;
+        try {
+            id = Long.parseLong(text);
+        } catch (Exception e) {
+            android.widget.Toast.makeText(getParentActivity(), "ID tidak valid", android.widget.Toast.LENGTH_SHORT).show();
+            return;
+        }
+        final long chatId = id < -1000000000000L ? -id - 1000000000000L : -id;
+        getMessagesStorage().getStorageQueue().postRunnable(() -> {
+            final TLRPC.User user = id > 0 ? getMessagesStorage().getUser(id) : null;
+            final TLRPC.Chat chat = id < 0 ? getMessagesStorage().getChat(chatId) : null;
+            AndroidUtilities.runOnUIThread(() -> {
+                if (getParentActivity() == null) {
+                    return;
+                }
+                Bundle args = new Bundle();
+                if (id > 0 && (getMessagesController().getUser(id) != null || user != null)) {
+                    if (getMessagesController().getUser(id) == null) getMessagesController().putUser(user, true);
+                    args.putLong("user_id", id);
+                } else if (id < 0 && (getMessagesController().getChat(chatId) != null || chat != null)) {
+                    if (getMessagesController().getChat(chatId) == null) getMessagesController().putChat(chat, true);
+                    args.putLong("chat_id", chatId);
+                } else {
+                    android.widget.Toast.makeText(getParentActivity(), "ID belum dikenal akun ini. Harus pernah ketemu di chat, grup, atau kontak.", android.widget.Toast.LENGTH_LONG).show();
+                    return;
+                }
+                if (getMessagesController().checkCanOpenChat(args, this)) {
+                    presentFragment(new ChatActivity(args));
+                }
+            });
+        });
+    }
+
+    private void temyArchiveAll() {
+""")
+print("Chat via ID sukses")
+
+# ===== Balas otomatis (chat pribadi saja) =====
+N = J + "messenger/NotificationsController.java"
+edit(N, "    public void processNewMessages(ArrayList<MessageObject> messageObjects, boolean isLast, boolean isFcm, CountDownLatch countDownLatch) {\n",
+        """    private void temyAutoReply(ArrayList<MessageObject> messages) {
+        final SharedPreferences prefs = org.telegram.messenger.ApplicationLoader.applicationContext.getSharedPreferences("temy", Context.MODE_PRIVATE);
+        if (messages == null || !prefs.getBoolean("auto_on" + currentAccount, false)) {
+            return;
+        }
+        final String text = prefs.getString("auto_text" + currentAccount, "");
+        final ArrayList<MessageObject> copy = new ArrayList<>(messages);
+        org.telegram.messenger.AndroidUtilities.runOnUIThread(() -> {
+            for (MessageObject message : copy) {
+                if (message == null || message.messageOwner == null || message.isOut() || message.messageOwner.action != null) {
+                    continue;
+                }
+                long did = message.getDialogId();
+                if (did <= 0 || did == 777000 || did == getUserConfig().getClientUserId()) {
+                    continue;
+                }
+                TLRPC.User user = getMessagesController().getUser(did);
+                if (user == null || user.bot || user.support || text.isEmpty()) {
+                    continue;
+                }
+                // hanya pesan baru, dan maksimal sekali per orang tiap 1 jam
+                long now = System.currentTimeMillis();
+                if (getConnectionsManager().getCurrentTime() - message.messageOwner.date > 120) {
+                    continue;
+                }
+                String key = "auto_last" + currentAccount + "_" + did;
+                if (now - prefs.getLong(key, 0) < 3600000L) {
+                    continue;
+                }
+                prefs.edit().putLong(key, now).apply();
+                getSendMessagesHelper().sendMessage(SendMessagesHelper.SendMessageParams.of(text, did));
+            }
+        });
+    }
+
+    public void processNewMessages(ArrayList<MessageObject> messageObjects, boolean isLast, boolean isFcm, CountDownLatch countDownLatch) {
+        temyAutoReply(messageObjects);
+""")
+
+edit(D, '            io.add(R.drawable.msg_openprofile, "Chat via ID", this::temyChatById);\n',
+        '            io.add(R.drawable.msg_openprofile, "Chat via ID", this::temyChatById);\n            io.add(R.drawable.msg_customize, "Balas otomatis", this::temyAutoReplySettings);\n')
+edit(D, "    private void temyChatById() {\n", """    private void temyAutoReplySettings() {
+        final android.content.SharedPreferences prefs = getParentActivity().getSharedPreferences("temy", Activity.MODE_PRIVATE);
+        final boolean on = prefs.getBoolean("auto_on" + currentAccount, false);
+        final android.widget.EditText input = new android.widget.EditText(getParentActivity());
+        input.setText(prefs.getString("auto_text" + currentAccount, "Maaf, lagi sibuk. Nanti gw balas ya."));
+        input.setTextColor(getThemedColor(Theme.key_dialogTextBlack));
+        new org.telegram.ui.ActionBar.AlertDialog.Builder(getParentActivity())
+                .setTitle("Balas otomatis: " + (on ? "ON" : "OFF"))
+                .setView(input)
+                .setPositiveButton("Aktifkan", (d, w) -> prefs.edit()
+                        .putString("auto_text" + currentAccount, input.getText().toString().trim())
+                        .putBoolean("auto_on" + currentAccount, true).apply())
+                .setNegativeButton("Matikan", (d, w) -> prefs.edit().putBoolean("auto_on" + currentAccount, false).apply())
+                .show();
+    }
+
+    private void temyChatById() {
+""")
+print("Balas otomatis sukses")
