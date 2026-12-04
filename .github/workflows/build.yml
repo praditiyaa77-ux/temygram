@@ -1,0 +1,46 @@
+name: Build APK
+on: workflow_dispatch
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Kosongkan disk
+        run: sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/share/boost /opt/hostedtoolcache/CodeQL
+
+      - name: Ambil source Telegram
+        run: |
+          git init tg && cd tg
+          git remote add origin https://github.com/DrKLO/Telegram.git
+          git fetch --depth 1 origin ac44f6f261e74c46f0775e87860fd06669e61b09
+          git checkout FETCH_HEAD
+          git submodule update --init --recursive --depth 1 --jobs 4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - name: Pasang SDK dan NDK
+        run: |
+          SDK="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          yes | "$SDK" --licenses > /dev/null || true
+          "$SDK" "platforms;android-36" "build-tools;36.0.0" "ndk;27.2.12479018" "cmake;3.22.1"
+
+      - name: Patch
+        env:
+          API_ID: ${{ secrets.API_ID }}
+          API_HASH: ${{ secrets.API_HASH }}
+        run: python3 patch.py tg
+
+      - name: Build
+        working-directory: tg
+        run: ./gradlew :TMessagesProj_App:assembleAfatDebug --stacktrace
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: telegram-id-apk
+          path: tg/TMessagesProj_App/build/outputs/apk/**/*.apk
