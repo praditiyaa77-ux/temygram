@@ -82,3 +82,451 @@ g = gradle.read_text(encoding="utf-8")
 g = g.replace('abiFilters "armeabi-v7a", "arm64-v8a", "x86", "x86_64"', 'abiFilters "arm64-v8a"')
 gradle.write_text(g, encoding="utf-8")
 print("Patch sukses")
+
+# ===== Fitur tambahan Temygram =====
+def edit(path, old, new, count=1):
+    f = root / path
+    s = f.read_text(encoding="utf-8")
+    if s.count(old) != count:
+        sys.exit(f"Patch gagal di {path}: ketemu {s.count(old)}x (harusnya {count}x): {old!r}")
+    f.write_text(s.replace(old, new), encoding="utf-8")
+
+J = "TMessagesProj/src/main/java/org/telegram/"
+P = J + "ui/ProfileActivity.java"
+C = J + "ui/ChatActivity.java"
+
+# DC ID di baris ID
+edit(P, 'detailCell.setTextAndValue(getProfileIdText(), "ID (ketuk untuk salin)", false);',
+        'detailCell.setTextAndValue(getProfileIdText(), getProfileDcText() + "ID (ketuk: salin, tahan: salin semua)", false);')
+edit(P, "    private void updateRowsIds() {\n", """    private String getProfileDcText() {
+        int dc = 0;
+        if (userId != 0) {
+            TLRPC.User user = getMessagesController().getUser(userId);
+            if (user != null && user.photo != null) dc = user.photo.dc_id;
+        } else {
+            TLRPC.Chat chat = getMessagesController().getChat(chatId);
+            if (chat != null && chat.photo != null) dc = chat.photo.dc_id;
+        }
+        return dc > 0 ? "DC" + dc + " - " : "";
+    }
+
+    private String getProfileFullInfo() {
+        String name = "";
+        String username = null;
+        if (userId != 0) {
+            TLRPC.User user = getMessagesController().getUser(userId);
+            if (user != null) {
+                name = UserObject.getUserName(user);
+                username = UserObject.getPublicUsername(user);
+            }
+        } else {
+            TLRPC.Chat chat = getMessagesController().getChat(chatId);
+            if (chat != null) {
+                name = chat.title;
+                username = ChatObject.getPublicUsername(chat);
+            }
+        }
+        return "Nama: " + name + (username != null ? "\\nUsername: @" + username : "") + "\\nID: " + getProfileIdText();
+    }
+
+    private void updateRowsIds() {
+""")
+# tahan baris ID = salin info lengkap
+edit(P, "    private boolean processOnClickOrPress(final int position, final View view, final float x, final float y) {\n",
+        """    private boolean processOnClickOrPress(final int position, final View view, final float x, final float y) {
+        if (position == idRow) {
+            AndroidUtilities.addToClipboard(getProfileFullInfo());
+            android.widget.Toast.makeText(getParentActivity(), "Info disalin", android.widget.Toast.LENGTH_SHORT).show();
+            return true;
+        }
+""")
+
+# sembunyikan nomor HP sendiri (tampilan saja)
+edit(P, 'text = PhoneFormat.getInstance().format("+" + user.phone);\n                            phoneNumber = user.phone;',
+        'text = userId == getUserConfig().getClientUserId() ? "Disembunyikan" : PhoneFormat.getInstance().format("+" + user.phone);\n                            phoneNumber = user.phone;')
+edit(P, """                            value = PhoneFormat.getInstance().format("+" + user.phone);
+                        } else {
+                            value = LocaleController.getString(R.string.NumberUnknown);""",
+        """                            value = "Disembunyikan";
+                        } else {
+                            value = LocaleController.getString(R.string.NumberUnknown);""")
+edit(J + "ui/SettingsActivity.java", 'sb.append(PhoneFormat.getInstance().format("+" + user.phone));', 'sb.append("Nomor disembunyikan");')
+
+# menu pesan: salin ID dan teruskan tanpa nama
+edit(C, "    public final static int OPTION_RETRY = 0;\n", """    public final static int OPTION_TEMY_MSG_ID = 9001;
+    public final static int OPTION_TEMY_SENDER_ID = 9002;
+    public final static int OPTION_TEMY_FORWARD = 9003;
+    private boolean temyHideSender;
+    public final static int OPTION_RETRY = 0;
+""")
+edit(C, """                    options.add(OPTION_FORWARD);
+                    icons.add(R.drawable.msg_forward);
+                }
+                if (allowUnpin) {""", """                    options.add(OPTION_FORWARD);
+                    icons.add(R.drawable.msg_forward);
+                    items.add("Teruskan tanpa nama");
+                    options.add(OPTION_TEMY_FORWARD);
+                    icons.add(R.drawable.msg_forward);
+                }
+                if (allowUnpin) {""")
+edit(C, "        if (showWelcomeMessageRevertOption(primaryMessage)) {\n", """        if (selectedObject.getId() > 0) {
+            items.add("Salin ID Pesan");
+            options.add(OPTION_TEMY_MSG_ID);
+            icons.add(R.drawable.msg_copy);
+        }
+        if (selectedObject.getSenderId() != 0) {
+            items.add("Salin ID Pengirim");
+            options.add(OPTION_TEMY_SENDER_ID);
+            icons.add(R.drawable.msg_copy);
+        }
+
+        if (showWelcomeMessageRevertOption(primaryMessage)) {
+""")
+edit(C, """        boolean preserveDim = false;
+        switch (option) {
+            case OPTION_RETRY: {""", """        boolean preserveDim = false;
+        temyHideSender = option == OPTION_TEMY_FORWARD;
+        if (option == OPTION_TEMY_MSG_ID || option == OPTION_TEMY_SENDER_ID) {
+            long value = selectedObject.getId();
+            if (option == OPTION_TEMY_SENDER_ID) {
+                value = selectedObject.getSenderId();
+                if (value < 0) {
+                    TLRPC.Chat sender = getMessagesController().getChat(-value);
+                    if (ChatObject.isChannel(sender)) {
+                        value = -1000000000000L + value;
+                    }
+                }
+            }
+            AndroidUtilities.addToClipboard(String.valueOf(value));
+            android.widget.Toast.makeText(getParentActivity(), "Disalin: " + value, android.widget.Toast.LENGTH_SHORT).show();
+        }
+        switch (option) {
+            case OPTION_RETRY: {""")
+edit(C, "if (!fragment.isQuote && (dids.size() > 1 ||", "final boolean temyHide = temyHideSender;\n        temyHideSender = false;\n        if (!fragment.isQuote && (temyHide || dids.size() > 1 ||")
+edit(C, "getSendMessagesHelper().sendMessage(fmessages, did, false, false, notify, scheduleDate, scheduleRepeatPeriod, null, -1,",
+        "getSendMessagesHelper().sendMessage(fmessages, did, temyHide, false, notify, scheduleDate, scheduleRepeatPeriod, null, -1,")
+
+edit(C, "            case OPTION_FORWARD: {\n                if (getMessagesController().isFrozen()) {",
+        "            case OPTION_TEMY_FORWARD:\n            case OPTION_FORWARD: {\n                if (getMessagesController().isFrozen()) {")
+
+# jam sampai detik
+edit(J + "messenger/LocaleController.java",
+     'is24HourFormat ? getStringInternal("formatterDay24H", R.string.formatterDay24H) : getStringInternal("formatterDay12H", R.string.formatterDay12H), is24HourFormat ? "HH:mm" : "h:mm a")',
+     'is24HourFormat ? "HH:mm:ss" : "h:mm:ss a", is24HourFormat ? "HH:mm:ss" : "h:mm:ss a")')
+
+# nama app
+strings = "TMessagesProj/src/main/res/values/strings.xml"
+edit(strings, '<string name="AppName">Telegram</string>', '<string name="AppName">Temygram</string>')
+edit(strings, '<string name="AppNameBeta">Telegram Beta</string>', '<string name="AppNameBeta">Temygram</string>')
+
+# ikon
+from PIL import Image
+res = root / "TMessagesProj/src/main/res"
+img = Image.open(Path(__file__).with_name("icon.jpg")).convert("RGB")
+side = min(img.size)
+img = img.crop(((img.width - side) // 2, (img.height - side) // 2, (img.width + side) // 2, (img.height + side) // 2))
+for name, k in {"mdpi": 1, "hdpi": 1.5, "xhdpi": 2, "xxhdpi": 3, "xxxhdpi": 4}.items():
+    d = res / f"mipmap-{name}"
+    for out, dp in (("ic_launcher", 48), ("ic_launcher_round", 48), ("temy_fg", 108)):
+        img.resize((int(dp * k), int(dp * k)), Image.LANCZOS).save(d / f"{out}.png")
+xml = """<?xml version="1.0" encoding="utf-8"?>
+<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
+    <background android:drawable="@android:color/white" />
+    <foreground android:drawable="@mipmap/temy_fg" />
+</adaptive-icon>
+"""
+for n in ("ic_launcher", "ic_launcher_round"):
+    (res / "mipmap-anydpi-v26" / f"{n}.xml").write_text(xml, encoding="utf-8")
+print("Fitur tambahan sukses")
+
+# ===== Arsipkan semua chat (yang di-pin dilewati) =====
+D = J + "ui/DialogsActivity.java"
+anchor = """        if (isArchive()) {
+            io.add(R.drawable.msg_customize, getString(R.string.ArchiveSettings),"""
+edit(D, anchor, """        if (!isArchive()) {
+            io.add(R.drawable.msg_archive, "Arsipkan semua chat", this::temyArchiveAll);
+        }
+
+""" + anchor)
+edit(D, "    private void showItemOptions() {\n", """    private void temyArchiveAll() {
+        final ArrayList<Long> ids = new ArrayList<>();
+        for (TLRPC.Dialog dialog : new ArrayList<>(getMessagesController().getDialogs(0))) {
+            if (dialog instanceof TLRPC.TL_dialogFolder || dialog.pinned
+                    || dialog.id == getUserConfig().getClientUserId() || dialog.id == 777000
+                    || getMessagesController().isPromoDialog(dialog.id, false)) {
+                continue;
+            }
+            ids.add(dialog.id);
+        }
+        if (ids.isEmpty()) {
+            android.widget.Toast.makeText(getParentActivity(), "Tidak ada chat untuk diarsipkan", android.widget.Toast.LENGTH_SHORT).show();
+            return;
+        }
+        new org.telegram.ui.ActionBar.AlertDialog.Builder(getParentActivity())
+                .setTitle("Arsipkan semua chat")
+                .setMessage(ids.size() + " chat akan diarsipkan, termasuk yang belum dibaca. Chat yang di-pin tidak ikut.")
+                .setPositiveButton("Arsipkan", (d, w) -> {
+                    for (int i = 0; i < ids.size(); i += 100) {
+                        getMessagesController().addDialogToFolder(new ArrayList<>(ids.subList(i, Math.min(i + 100, ids.size()))), 1, 0, null, 0);
+                    }
+                })
+                .setNegativeButton("Batal", null)
+                .show();
+    }
+
+    private void showItemOptions() {
+""")
+print("Arsip semua sukses")
+
+# ===== Tahap 3: perkiraan umur akun, mode screenshot, background =====
+(root / (J + "ui/TemyUI.java")).write_text('''package org.telegram.ui;
+
+import android.content.Context;
+import android.graphics.*;
+import android.graphics.drawable.Drawable;
+import android.net.Uri;
+import android.os.Build;
+import android.view.View;
+
+import org.telegram.messenger.ApplicationLoader;
+import org.telegram.ui.ActionBar.Theme;
+
+import java.io.*;
+
+public class TemyUI {
+    private static Bitmap cache;
+
+    private static File file() {
+        return new File(ApplicationLoader.applicationContext.getFilesDir(), "temy_bg");
+    }
+
+    public static boolean blurOn() {
+        return ApplicationLoader.applicationContext.getSharedPreferences("temy", Context.MODE_PRIVATE).getBoolean("blur", false);
+    }
+
+    public static void toggleBlur() {
+        ApplicationLoader.applicationContext.getSharedPreferences("temy", Context.MODE_PRIVATE).edit().putBoolean("blur", !blurOn()).apply();
+    }
+
+    public static void blur(View... views) {
+        boolean on = blurOn();
+        for (View v : views) {
+            if (v == null) continue;
+            if (Build.VERSION.SDK_INT >= 31) {
+                v.setRenderEffect(on ? RenderEffect.createBlurEffect(40, 40, Shader.TileMode.CLAMP) : null);
+            } else {
+                v.setAlpha(on ? 0.03f : 1f);
+            }
+        }
+    }
+
+    public static boolean saveBackground(Uri uri) {
+        try (InputStream in = ApplicationLoader.applicationContext.getContentResolver().openInputStream(uri);
+             OutputStream out = new FileOutputStream(file())) {
+            byte[] buf = new byte[8192];
+            int n;
+            while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
+        } catch (Exception e) {
+            return false;
+        }
+        cache = null;
+        return true;
+    }
+
+    public static void removeBackground() {
+        file().delete();
+        cache = null;
+    }
+
+    private static Bitmap bitmap() {
+        if (cache == null && file().exists()) {
+            BitmapFactory.Options o = new BitmapFactory.Options();
+            o.inJustDecodeBounds = true;
+            BitmapFactory.decodeFile(file().getPath(), o);
+            o.inSampleSize = 1;
+            while (Math.max(o.outWidth, o.outHeight) / o.inSampleSize > 2048) o.inSampleSize *= 2;
+            o.inJustDecodeBounds = false;
+            cache = BitmapFactory.decodeFile(file().getPath(), o);
+        }
+        return cache;
+    }
+
+    public static void applyBackground(View view) {
+        if (view == null) return;
+        final Bitmap bmp = bitmap();
+        if (bmp == null) {
+            view.setForeground(null);
+            return;
+        }
+        final Paint paint = new Paint(Paint.FILTER_BITMAP_FLAG);
+        boolean dark = Theme.isCurrentThemeDark();
+        paint.setXfermode(new PorterDuffXfermode(dark ? PorterDuff.Mode.SCREEN : PorterDuff.Mode.MULTIPLY));
+        paint.setAlpha(90);
+        view.setForeground(new Drawable() {
+            @Override
+            public void draw(Canvas canvas) {
+                Rect b = getBounds();
+                float s = Math.max(b.width() / (float) bmp.getWidth(), b.height() / (float) bmp.getHeight());
+                float w = bmp.getWidth() * s, h = bmp.getHeight() * s;
+                float x = b.left + (b.width() - w) / 2, y = b.top + (b.height() - h) / 2;
+                canvas.save();
+                canvas.clipRect(b);
+                canvas.drawBitmap(bmp, null, new RectF(x, y, x + w, y + h), paint);
+                canvas.restore();
+            }
+
+            @Override
+            public void setAlpha(int alpha) {}
+
+            @Override
+            public void setColorFilter(ColorFilter filter) {}
+
+            @Override
+            public int getOpacity() {
+                return PixelFormat.TRANSLUCENT;
+            }
+        });
+    }
+
+    // Tebakan kasar dari urutan ID, bukan data resmi
+    public static String accountAge(long id) {
+        if (id < 100000000L) return "~2013-2014";
+        if (id < 400000000L) return "~2015-2017";
+        if (id < 1000000000L) return "~2018-2019";
+        if (id < 2000000000L) return "~2020-2021";
+        if (id < 5000000000L) return "~2021";
+        if (id < 6000000000L) return "~2022";
+        if (id < 7000000000L) return "~2023";
+        if (id < 8000000000L) return "~2024";
+        return "~2024 ke atas";
+    }
+}
+''', encoding="utf-8")
+
+# umur akun di baris ID
+edit(P, 'getProfileDcText() + "ID (ketuk: salin, tahan: salin semua)"',
+        'getProfileDcText() + (userId != 0 ? "Akun " + TemyUI.accountAge(userId) + " - " : "") + "ID (ketuk: salin)"')
+
+# terapkan saat layar dibuka
+def on_resume(path, body):
+    edit(path, "    public void onResume() {\n        super.onResume();\n",
+         "    public void onResume() {\n        super.onResume();\n" + body)
+
+on_resume(P, """        TemyUI.applyBackground(fragmentView);
+        TemyUI.blur(avatarContainer, avatarsViewPager, nameTextView, listView);
+""")
+on_resume(J + "ui/SettingsActivity.java", """        TemyUI.applyBackground(fragmentView);
+        TemyUI.blur(listView);
+""")
+on_resume(D, "        temyRefresh();\n")
+
+# menu di layar chat
+edit(D, '            io.add(R.drawable.msg_archive, "Arsipkan semua chat", this::temyArchiveAll);\n',
+        """            io.add(R.drawable.msg_archive, "Arsipkan semua chat", this::temyArchiveAll);
+            io.add(R.drawable.msg_customize, TemyUI.blurOn() ? "Mode screenshot: ON" : "Mode screenshot: OFF", () -> {
+                TemyUI.toggleBlur();
+                temyRefresh();
+            });
+            io.add(R.drawable.msg_customize, "Ganti background", () -> {
+                Intent intent = new Intent(Intent.ACTION_GET_CONTENT);
+                intent.setType("image/*");
+                startActivityForResult(intent, 7741);
+            });
+            io.add(R.drawable.msg_clear, "Hapus background", () -> {
+                TemyUI.removeBackground();
+                temyRefresh();
+            });
+""")
+edit(D, "    private void temyArchiveAll() {\n", """    private void temyRefresh() {
+        TemyUI.applyBackground(fragmentView);
+        if (viewPages != null) {
+            for (ViewPage page : viewPages) {
+                if (page != null) TemyUI.blur(page.listView);
+            }
+        }
+    }
+
+    @Override
+    public void onActivityResultFragment(int requestCode, int resultCode, Intent data) {
+        if (requestCode == 7741) {
+            if (resultCode == Activity.RESULT_OK && data != null && data.getData() != null && TemyUI.saveBackground(data.getData())) {
+                temyRefresh();
+            }
+            return;
+        }
+        super.onActivityResultFragment(requestCode, resultCode, data);
+    }
+
+    private void temyArchiveAll() {
+""")
+print("Tahap 3 sukses")
+
+# ===== Haptic Peek (dibangun di atas preview chat bawaan) =====
+delete_anchor = """        if (!isCommunityCell) {
+            ActionBarMenuSubItem deleteItem = new ActionBarMenuSubItem(getParentActivity(), false, true);"""
+edit(D, delete_anchor, """        if (!isCommunityCell) {
+            final boolean temyArchived = dialog != null && dialog.folder_id == 1;
+            if (dialogId != getUserConfig().getClientUserId() && dialogId != 777000) {
+                ActionBarMenuSubItem temyArchive = new ActionBarMenuSubItem(getParentActivity(), false, false);
+                temyArchive.setTextAndIcon(temyArchived ? "Unarchive" : "Archive", R.drawable.msg_archive);
+                temyArchive.setMinimumWidth(160);
+                temyArchive.setOnClickListener(e -> {
+                    finishPreviewFragment();
+                    AndroidUtilities.runOnUIThread(() -> getMessagesController().addDialogToFolder(dialogId, temyArchived ? 0 : 1, 0, 0), 150);
+                });
+                previewMenu[0].addView(temyArchive);
+            }
+
+            ActionBarMenuSubItem temyCopy = new ActionBarMenuSubItem(getParentActivity(), false, false);
+            temyCopy.setTextAndIcon(dialogId > 0 ? "Copy User ID" : "Copy Chat ID", R.drawable.msg_copy);
+            temyCopy.setMinimumWidth(160);
+            temyCopy.setOnClickListener(e -> {
+                long value = dialogId;
+                if (value < 0 && ChatObject.isChannel(getMessagesController().getChat(-value))) {
+                    value = -1000000000000L + value;
+                }
+                AndroidUtilities.addToClipboard(String.valueOf(value));
+                android.widget.Toast.makeText(getParentActivity(), "Disalin: " + value, android.widget.Toast.LENGTH_SHORT).show();
+                finishPreviewFragment();
+            });
+            previewMenu[0].addView(temyCopy);
+
+            ActionBarMenuSubItem temyProfile = new ActionBarMenuSubItem(getParentActivity(), false, false);
+            temyProfile.setTextAndIcon("View Profile", R.drawable.msg_openprofile);
+            temyProfile.setMinimumWidth(160);
+            temyProfile.setOnClickListener(e -> {
+                finishPreviewFragment();
+                Bundle profileArgs = new Bundle();
+                if (dialogId > 0) {
+                    profileArgs.putLong("user_id", dialogId);
+                } else {
+                    profileArgs.putLong("chat_id", -dialogId);
+                }
+                AndroidUtilities.runOnUIThread(() -> presentFragment(new ProfileActivity(profileArgs)), 250);
+            });
+            previewMenu[0].addView(temyProfile);
+        }
+
+""" + delete_anchor)
+
+edit(D, "            final ChatActivity chatActivity1 = new ChatActivity(args);\n            if (AndroidUtilities.displaySize.x",
+        """            final ChatActivity chatActivity1 = new ChatActivity(args);
+            cell.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS, HapticFeedbackConstants.FLAG_IGNORE_GLOBAL_SETTING);
+            if (AndroidUtilities.displaySize.x""")
+
+# swipe ke bawah untuk menutup
+A = J + "ui/ActionBar/ActionBarLayout.java"
+edit(A, "            boolean passivePreview = inPreviewMode && previewMenu == null;\n",
+        """            boolean passivePreview = inPreviewMode && previewMenu == null;
+            if (inPreviewMode && previewMenu != null) {
+                if (ev.getActionMasked() == MotionEvent.ACTION_DOWN) {
+                    temyDownY = ev.getRawY();
+                } else if (ev.getActionMasked() == MotionEvent.ACTION_UP && temyDownY >= 0 && ev.getRawY() - temyDownY > dp(90)) {
+                    temyDownY = -1;
+                    finishPreviewFragment();
+                    return true;
+                }
+            }
+""")
+edit(A, "        float lastY, startY;\n", "        float lastY, startY;\n        private float temyDownY = -1;\n")
+print("Haptic Peek sukses")
