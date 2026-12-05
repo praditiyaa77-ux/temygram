@@ -1506,3 +1506,285 @@ edit(L, "        super.onResume();\n        WidgetMedia.onAppPaused(false);\n",
 edit(L, "        super.onPause();\n        isResumed = false;\n        WidgetMedia.onAppPaused(true);\n",
      "        super.onPause();\n        TemyTools.lockPause();\n        isResumed = false;\n        WidgetMedia.onAppPaused(true);\n")
 print("Keluar massal dan kunci aplikasi sukses")
+
+# ===== Gaya tema: neubrutalism, neon brutalism, bento, terminal =====
+(root / (J + "ui/TemyStyle.java")).write_text(r'''package org.telegram.ui;
+
+import android.content.Context;
+import android.content.SharedPreferences;
+import android.graphics.Canvas;
+import android.graphics.Paint;
+import android.graphics.Path;
+import android.graphics.RectF;
+import android.view.View;
+
+import org.telegram.messenger.AndroidUtilities;
+import org.telegram.messenger.ApplicationLoader;
+import org.telegram.messenger.FileLog;
+import org.telegram.messenger.MessagesController;
+import org.telegram.messenger.NotificationCenter;
+import org.telegram.messenger.SharedConfig;
+import org.telegram.ui.ActionBar.AlertDialog;
+import org.telegram.ui.ActionBar.BaseFragment;
+import org.telegram.ui.ActionBar.Theme;
+
+import java.io.ByteArrayOutputStream;
+import java.io.File;
+import java.io.FileOutputStream;
+import java.io.InputStream;
+
+public class TemyStyle {
+    private static final class Style {
+        final String name;
+        final boolean dark;
+        final int bg, card, header, text, sub, accent, onAccent, in, out, line, shadow, radius;
+        final float stroke, drop;
+
+        Style(String name, boolean dark, int bg, int card, int header, int text, int sub, int accent, int onAccent,
+              int in, int out, int line, int shadow, int radius, float stroke, float drop) {
+            this.name = name;
+            this.dark = dark;
+            this.bg = bg;
+            this.card = card;
+            this.header = header;
+            this.text = text;
+            this.sub = sub;
+            this.accent = accent;
+            this.onAccent = onAccent;
+            this.in = in;
+            this.out = out;
+            this.line = line;
+            this.shadow = shadow;
+            this.radius = radius;
+            this.stroke = stroke;
+            this.drop = drop;
+        }
+
+        String file() {
+            return "Temy " + name + ".attheme";
+        }
+    }
+
+    private static final Style[] STYLES = {
+            new Style("Neubrutalism", false, 0xFFFFF4E0, 0xFFFFFFFF, 0xFFFFD23F, 0xFF111111, 0xFF4A4A4A, 0xFFE8336D, 0xFFFFFFFF,
+                    0xFFFFFFFF, 0xFFA7F3D0, 0xFF111111, 0xFF111111, 4, 2f, 4f),
+            new Style("Neon Brutalism", true, 0xFF0A0A0F, 0xFF14141C, 0xFF0A0A0F, 0xFFF5F5F5, 0xFFA9A9BC, 0xFF39FF14, 0xFF000000,
+                    0xFF14141C, 0xFF2B1033, 0xFF39FF14, 0xFFFF2BD6, 4, 1.5f, 3.5f),
+            new Style("Bento Terang", false, 0xFFECEEF3, 0xFFFFFFFF, 0xFFECEEF3, 0xFF17181C, 0xFF6B6F7B, 0xFF5B5BD6, 0xFFFFFFFF,
+                    0xFFFFFFFF, 0xFFDDDBFF, 0xFFDDE0E8, 0x00000000, 18, 1f, 0f),
+            new Style("Bento Gelap", true, 0xFF0F1014, 0xFF1B1D24, 0xFF0F1014, 0xFFECEDF2, 0xFF9297A6, 0xFF8B8BFF, 0xFF10101A,
+                    0xFF1B1D24, 0xFF2E2D5C, 0xFF2A2D37, 0x00000000, 18, 1f, 0f),
+            new Style("Terminal", true, 0xFF000000, 0xFF050B05, 0xFF000000, 0xFF33FF66, 0xFF1FA845, 0xFF33FF66, 0xFF000000,
+                    0xFF071207, 0xFF0E2A12, 0xFF1FA845, 0x00000000, 2, 1f, 0f),
+    };
+
+    private static final Paint fill = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private static final Paint border = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private static final RectF rect = new RectF();
+
+    private static SharedPreferences prefs() {
+        return ApplicationLoader.applicationContext.getSharedPreferences("temy", Context.MODE_PRIVATE);
+    }
+
+    // gaya hanya aktif kalau tema yang sedang dipakai memang tema Temy
+    private static Style active() {
+        Theme.ThemeInfo info = Theme.getActiveTheme();
+        if (info == null || info.name == null || !info.name.startsWith("Temy ")) return null;
+        for (Style s : STYLES) {
+            if (s.file().equals(info.name)) return s;
+        }
+        return null;
+    }
+
+    public static boolean bordered() {
+        return active() != null;
+    }
+
+    public static void bubbleBorder(Canvas canvas, Path path) {
+        Style s = active();
+        if (s == null) return;
+        border.setStyle(Paint.Style.STROKE);
+        border.setStrokeWidth(AndroidUtilities.dpf2(s.stroke));
+        border.setColor(s.line);
+        canvas.drawPath(path, border);
+    }
+
+    private static void cardBounds(Style s, View view) {
+        float side = AndroidUtilities.dpf2(6), top = AndroidUtilities.dpf2(3);
+        rect.set(side, top, view.getWidth() - side - AndroidUtilities.dpf2(s.drop), view.getHeight() - top - AndroidUtilities.dpf2(s.drop));
+    }
+
+    public static void rowBackground(Canvas canvas, View view) {
+        Style s = active();
+        if (s == null) return;
+        cardBounds(s, view);
+        float r = AndroidUtilities.dpf2(s.radius);
+        if (s.drop > 0) {
+            float d = AndroidUtilities.dpf2(s.drop);
+            rect.offset(d, d);
+            fill.setColor(s.shadow);
+            canvas.drawRoundRect(rect, r, r, fill);
+            rect.offset(-d, -d);
+        }
+        fill.setColor(s.card);
+        canvas.drawRoundRect(rect, r, r, fill);
+    }
+
+    public static void rowBorder(Canvas canvas, View view) {
+        Style s = active();
+        if (s == null) return;
+        cardBounds(s, view);
+        float r = AndroidUtilities.dpf2(s.radius);
+        border.setStyle(Paint.Style.STROKE);
+        border.setStrokeWidth(AndroidUtilities.dpf2(s.stroke));
+        border.setColor(s.line);
+        canvas.drawRoundRect(rect, r, r, border);
+    }
+
+    public static void menu(BaseFragment f) {
+        CharSequence[] items = new CharSequence[STYLES.length + 1];
+        items[0] = "Bawaan Telegram";
+        for (int i = 0; i < STYLES.length; i++) items[i + 1] = STYLES[i].name;
+        new AlertDialog.Builder(f.getParentActivity()).setTitle("Gaya tema").setItems(items, (d, which) -> {
+            if (which == 0) restore();
+            else apply(STYLES[which - 1]);
+        }).show();
+    }
+
+    private static void apply(Style s) {
+        try {
+            Context context = ApplicationLoader.applicationContext;
+            SharedPreferences.Editor editor = prefs().edit();
+            if (active() == null) {
+                // simpan tema lama supaya bisa dikembalikan
+                editor.putString("old_theme", Theme.getActiveTheme().getKey())
+                        .putInt("old_night", Theme.selectedAutoNightType)
+                        .putInt("old_radius", SharedConfig.bubbleRadius);
+            }
+            editor.apply();
+
+            File source = new File(context.getCacheDir(), "temy_style_source");
+            try (FileOutputStream out = new FileOutputStream(source)) {
+                if (s.dark) {
+                    // dasar gelap bawaan Telegram, supaya tidak ada sisa warna terang
+                    try (InputStream in = context.getAssets().open("night.attheme")) {
+                        byte[] buffer = new byte[8192];
+                        ByteArrayOutputStream base = new ByteArrayOutputStream();
+                        int n;
+                        while ((n = in.read(buffer)) > 0) base.write(buffer, 0, n);
+                        out.write(base.toByteArray());
+                        out.write('\n');
+                    }
+                }
+                out.write(colors(s).getBytes("UTF-8"));
+            }
+
+            setNightType(Theme.AUTO_NIGHT_TYPE_NONE);
+            setRadius(s.radius);
+            Theme.ThemeInfo info = Theme.applyThemeFile(source, s.file(), null, false);
+            if (info != null) refresh(info);
+        } catch (Exception e) {
+            FileLog.e(e);
+            android.widget.Toast.makeText(ApplicationLoader.applicationContext, "Gagal memasang tema", android.widget.Toast.LENGTH_LONG).show();
+        }
+    }
+
+    private static void restore() {
+        Theme.ThemeInfo old = Theme.getTheme(prefs().getString("old_theme", "Blue"));
+        if (old == null) old = Theme.getTheme("Blue");
+        if (old == null) return;
+        setRadius(prefs().getInt("old_radius", 17));
+        Theme.applyTheme(old);
+        refresh(old);
+        setNightType(prefs().getInt("old_night", Theme.AUTO_NIGHT_TYPE_NONE));
+        Theme.checkAutoNightThemeConditions();
+    }
+
+    private static void setNightType(int type) {
+        Theme.selectedAutoNightType = type;
+        Theme.saveAutoNightThemeConfig();
+    }
+
+    private static void setRadius(int radius) {
+        SharedConfig.bubbleRadius = radius;
+        MessagesController.getGlobalMainSettings().edit().putInt("bubbleRadius", radius).apply();
+    }
+
+    private static void refresh(Theme.ThemeInfo info) {
+        NotificationCenter.getGlobalInstance().postNotificationName(NotificationCenter.needSetDayNightTheme, info, false, null, -1);
+    }
+
+    private static void put(StringBuilder out, int color, String... keys) {
+        for (String key : keys) out.append(key).append('=').append(String.format("#%08X", color)).append('\n');
+    }
+
+    private static String colors(Style s) {
+        StringBuilder out = new StringBuilder();
+        put(out, s.bg, "windowBackgroundWhite", "chat_wallpaper", "dialogBackground");
+        put(out, s.dark ? 0xFF000000 : blend(s.bg, 0xFF000000, 0.06f), "windowBackgroundGray");
+        put(out, s.card, "actionBarDefaultSubmenuBackground", "chat_messagePanelBackground", "chat_emojiPanelBackground");
+        put(out, s.text, "windowBackgroundWhiteBlackText", "chats_name", "chats_nameArchived", "dialogTextBlack",
+                "actionBarDefaultSubmenuItem", "actionBarDefaultSubmenuItemIcon", "chat_messageTextIn", "chat_messageTextOut",
+                "chat_messagePanelText");
+        put(out, s.sub, "windowBackgroundWhiteGrayText", "windowBackgroundWhiteGrayText2", "windowBackgroundWhiteGrayText3",
+                "windowBackgroundWhiteGrayText4", "windowBackgroundWhiteHintText", "windowBackgroundWhiteGrayIcon",
+                "chats_message", "chats_messageArchived", "chats_date", "chat_inTimeText", "chat_outTimeText",
+                "chat_messagePanelHint", "chat_messagePanelIcons");
+        put(out, s.header, "actionBarDefault", "actionBarDefaultArchived");
+        int headerText = s.header == 0xFFFFD23F ? 0xFF111111 : s.text;
+        put(out, headerText, "actionBarDefaultTitle", "actionBarDefaultArchivedTitle", "actionBarDefaultIcon",
+                "actionBarDefaultArchivedIcon", "actionBarDefaultSubtitle");
+        put(out, s.accent, "windowBackgroundWhiteBlueHeader", "windowBackgroundWhiteBlueText", "windowBackgroundWhiteBlueText4",
+                "windowBackgroundWhiteValueText", "windowBackgroundWhiteBlueIcon", "chats_unreadCounter", "chats_actionBackground",
+                "chats_actionPressedBackground", "chat_messagePanelSend", "featuredStickers_addButton", "switchTrackChecked",
+                "radioBackgroundChecked", "checkbox", "chat_messageLinkIn", "chat_messageLinkOut", "chat_inReplyNameText",
+                "chat_outReplyNameText", "chat_inReplyLine", "chat_outReplyLine", "chat_outSentCheck", "chat_outSentCheckRead",
+                "chats_sentCheck", "chats_sentReadCheck", "dialogTextBlue", "windowBackgroundWhiteInputFieldActivated");
+        put(out, s.onAccent, "chats_unreadCounterText", "chats_actionIcon", "featuredStickers_buttonText", "checkboxCheck");
+        put(out, s.in, "chat_inBubble");
+        put(out, s.out, "chat_outBubble");
+        put(out, 0x00000000, "divider");
+        put(out, (s.accent & 0x00FFFFFF) | 0x1E000000, "chats_pinnedOverlay");
+        return out.toString();
+    }
+
+    private static int blend(int a, int b, float t) {
+        int r = Math.round(((a >> 16) & 255) * (1 - t) + ((b >> 16) & 255) * t);
+        int g = Math.round(((a >> 8) & 255) * (1 - t) + ((b >> 8) & 255) * t);
+        int bl = Math.round((a & 255) * (1 - t) + (b & 255) * t);
+        return 0xFF000000 | (r << 16) | (g << 8) | bl;
+    }
+}
+''', encoding="utf-8")
+
+edit(T, '''                appLockEnabled() ? "Kunci aplikasi: ON" : "Kunci aplikasi: OFF"};
+''', '''                appLockEnabled() ? "Kunci aplikasi: ON" : "Kunci aplikasi: OFF",
+                "Gaya tema"};
+''')
+edit(T, r'''            } else {
+                toggleAppLock(f);
+            }
+''', r'''            } else if (which == 6) {
+                toggleAppLock(f);
+            } else {
+                TemyStyle.menu(f);
+            }
+''')
+
+M = J + "ui/ActionBar/MessageDrawable.java"
+edit(M, "if (paintToUse == null && paint.getStyle() == Paint.Style.FILL && gradientShader == null && overrideRoundRadius == 0 && overrideRounding <= 0) {",
+     "if (paintToUse == null && paint.getStyle() == Paint.Style.FILL && gradientShader == null && overrideRoundRadius == 0 && overrideRounding <= 0 && !org.telegram.ui.TemyStyle.bordered()) {")
+edit(M, "        canvas.drawPath(path, p);\n", "        canvas.drawPath(path, p);\n        if (paintToUse == null) org.telegram.ui.TemyStyle.bubbleBorder(canvas, path);\n")
+
+edit(J + "ui/Cells/DialogCell.java", "    protected void onDraw(Canvas canvas) {\n        if (currentDialogId == 0 && customDialog == null) {\n",
+     """    public void draw(Canvas canvas) {
+        org.telegram.ui.TemyStyle.rowBackground(canvas, this);
+        super.draw(canvas);
+        org.telegram.ui.TemyStyle.rowBorder(canvas, this);
+    }
+
+    @Override
+    protected void onDraw(Canvas canvas) {
+        if (currentDialogId == 0 && customDialog == null) {
+""")
+print("Gaya tema sukses")
