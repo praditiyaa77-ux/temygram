@@ -1291,3 +1291,218 @@ edit(D, "    public boolean showChatPreview(DialogCell cell) {\n",
 edit(J + "ui/Cells/DialogCell.java", "            Layout.Alignment align = isForum && LocaleController.isRTL ? Layout.Alignment.ALIGN_OPPOSITE : Layout.Alignment.ALIGN_NORMAL;\n            if ((useForceThreeLines || SharedConfig.useThreeLinesLayout) && !hasTags()) {\n                if (thumbsCount > 0 && messageNameString != null) {",
      "            messageStringFinal = org.telegram.ui.TemyTools.censor(messageStringFinal);\n            Layout.Alignment align = isForum && LocaleController.isRTL ? Layout.Alignment.ALIGN_OPPOSITE : Layout.Alignment.ALIGN_NORMAL;\n            if ((useForceThreeLines || SharedConfig.useThreeLinesLayout) && !hasTags()) {\n                if (thumbsCount > 0 && messageNameString != null) {")
 print("Alat Temygram sukses")
+
+# ===== Keluar group massal dan kunci aplikasi =====
+T = J + "ui/TemyTools.java"
+L = J + "ui/LaunchActivity.java"
+
+edit(T, r'''        CharSequence[] items = {"Kalkulator fee rekber", "QRIS dinamis", "Tandai semua dibaca", "Bersihkan cache",
+                censor ? "Sensor email dan nomor: ON" : "Sensor email dan nomor: OFF"};
+''', r'''        CharSequence[] items = {"Kalkulator fee rekber", "QRIS dinamis", "Tandai semua dibaca", "Bersihkan cache",
+                censor ? "Sensor email dan nomor: ON" : "Sensor email dan nomor: OFF",
+                leaving ? "Stop keluar group massal" : "Keluar group massal",
+                appLockEnabled() ? "Kunci aplikasi: ON" : "Kunci aplikasi: OFF"};
+''')
+edit(T, r'''            } else {
+                prefs().edit().putBoolean("censor", !censor).apply();
+                toast(censor ? "Sensor mati" : "Sensor aktif, geser daftar chat untuk memperbarui");
+            }
+''', r'''            } else if (which == 4) {
+                prefs().edit().putBoolean("censor", !censor).apply();
+                toast(censor ? "Sensor mati" : "Sensor aktif, geser daftar chat untuk memperbarui");
+            } else if (which == 5) {
+                if (leaving) {
+                    leaving = false;
+                    toast("Dihentikan");
+                } else {
+                    pickGroups(f);
+                }
+            } else {
+                toggleAppLock(f);
+            }
+''')
+
+edit(T, r'''    public static void authenticate(Runnable success, Runnable fail) {
+        try {''', r'''    public static void authenticate(Runnable success, Runnable fail) {
+        authenticate("Chat terkunci", success, fail);
+    }
+
+    private static void authenticate(String title, Runnable success, Runnable fail) {
+        try {''')
+edit(T, 'setTitle("Chat terkunci").setDeviceCredentialAllowed(true)', 'setTitle(title).setDeviceCredentialAllowed(true)')
+
+edit(T, r'''    // ---- pantau nama dan username ----''', r'''    // ---- keluar group massal ----
+    private static boolean leaving;
+
+    private static android.app.AlertDialog.Builder systemDialog(Context context) {
+        return new android.app.AlertDialog.Builder(context, Theme.isCurrentThemeDark()
+                ? android.R.style.Theme_DeviceDefault_Dialog_Alert
+                : android.R.style.Theme_DeviceDefault_Light_Dialog_Alert);
+    }
+
+    private static void pickGroups(BaseFragment f) {
+        java.util.ArrayList<Long> ids = new java.util.ArrayList<>();
+        java.util.ArrayList<String> labels = new java.util.ArrayList<>();
+        java.util.ArrayList<Boolean> picked = new java.util.ArrayList<>();
+        for (TLRPC.Dialog dialog : new java.util.ArrayList<>(f.getMessagesController().getAllDialogs())) {
+            if (!org.telegram.messenger.DialogObject.isChatDialog(dialog.id)) continue;
+            TLRPC.Chat chat = f.getMessagesController().getChat(-dialog.id);
+            if (chat == null || org.telegram.messenger.ChatObject.isNotInChat(chat)
+                    || org.telegram.messenger.ChatObject.isChannelAndNotMegaGroup(chat)
+                    || org.telegram.messenger.ChatObject.isMonoForum(chat)
+                    || org.telegram.messenger.ChatObject.isCommunity(chat)) continue;
+            boolean admin = org.telegram.messenger.ChatObject.hasAdminRights(chat);
+            ids.add(chat.id);
+            labels.add(chat.title + (chat.creator ? " (pemilik)" : admin ? " (admin)" : "") + (dialog.pinned ? " (pin)" : ""));
+            // group milik sendiri, tempat jadi admin, dan yang di-pin tidak dicentang otomatis
+            picked.add(!admin && !dialog.pinned);
+        }
+        if (ids.isEmpty()) {
+            toast("Tidak ada group di daftar chat");
+            return;
+        }
+        boolean[] checked = new boolean[ids.size()];
+        for (int i = 0; i < checked.length; i++) checked[i] = picked.get(i);
+        systemDialog(f.getParentActivity())
+                .setTitle("Centang = keluar (hapus centang = kecualikan)")
+                .setMultiChoiceItems(labels.toArray(new CharSequence[0]), checked, (d, which, value) -> checked[which] = value)
+                .setPositiveButton("Lanjut", (d, w) -> confirmLeave(f, ids, labels, checked))
+                .setNegativeButton("Batal", null)
+                .show();
+    }
+
+    private static void confirmLeave(BaseFragment f, java.util.ArrayList<Long> ids, java.util.ArrayList<String> labels, boolean[] checked) {
+        java.util.ArrayList<Long> targets = new java.util.ArrayList<>();
+        StringBuilder names = new StringBuilder();
+        for (int i = 0; i < checked.length; i++) {
+            if (!checked[i]) continue;
+            targets.add(ids.get(i));
+            names.append("- ").append(labels.get(i)).append('\n');
+        }
+        if (targets.isEmpty()) {
+            toast("Tidak ada yang dipilih");
+            return;
+        }
+        systemDialog(f.getParentActivity())
+                .setTitle("Keluar dari " + targets.size() + " group?")
+                .setMessage("Tidak bisa dibatalkan setelah keluar. Group privat butuh undangan lagi untuk masuk.\n\n" + names)
+                .setPositiveButton("Keluar", (d, w) -> {
+                    if (leaving) return;
+                    leaving = true;
+                    toast("Keluar satu per satu, jangan tutup aplikasi");
+                    leaveNext(f.getMessagesController(), f.getUserConfig().getClientUserId(), targets, 0);
+                })
+                .setNegativeButton("Batal", null)
+                .show();
+    }
+
+    // diberi jeda supaya tidak kena batas flood dari Telegram
+    private static void leaveNext(org.telegram.messenger.MessagesController controller, long selfId, java.util.ArrayList<Long> targets, int index) {
+        if (!leaving) return;
+        if (index >= targets.size()) {
+            leaving = false;
+            toast("Selesai, " + targets.size() + " group diproses");
+            return;
+        }
+        TLRPC.User self = controller.getUser(selfId);
+        if (self != null) controller.deleteParticipantFromChat(targets.get(index), self);
+        AndroidUtilities.runOnUIThread(() -> leaveNext(controller, selfId, targets, index + 1), 3000);
+    }
+
+    // ---- kunci aplikasi pakai sidik jari atau PIN/pola/password HP ----
+    private static final long LOCK_GRACE = 30_000;
+    private static boolean unlocked;
+    private static boolean prompting;
+    private static long leftAt;
+    private static android.app.Dialog cover;
+    private static android.app.Activity coverOwner;
+
+    public static boolean appLockEnabled() {
+        return prefs().getBoolean("applock", false);
+    }
+
+    private static boolean phoneSecured() {
+        android.app.KeyguardManager keyguard = (android.app.KeyguardManager)
+                ApplicationLoader.applicationContext.getSystemService(Context.KEYGUARD_SERVICE);
+        return keyguard != null && keyguard.isDeviceSecure();
+    }
+
+    private static void toggleAppLock(BaseFragment f) {
+        boolean enabled = appLockEnabled();
+        if (!enabled && !phoneSecured()) {
+            toast("Pasang dulu PIN, pola, password, atau sidik jari di HP");
+            return;
+        }
+        authenticate(enabled ? "Matikan kunci aplikasi" : "Aktifkan kunci aplikasi", () -> {
+            unlocked = true;
+            leftAt = 0;
+            prefs().edit().putBoolean("applock", !enabled).apply();
+            toast(enabled ? "Kunci aplikasi mati" : "Kunci aplikasi aktif (mengunci setelah 30 detik ditinggal)");
+        }, () -> {});
+    }
+
+    public static void lockPause() {
+        if (unlocked) leftAt = android.os.SystemClock.elapsedRealtime();
+    }
+
+    public static void lockResume(android.app.Activity activity) {
+        // kalau kunci layar HP sudah dihapus, jangan sampai pemilik terkunci selamanya
+        if (!appLockEnabled() || !phoneSecured()) return;
+        if (unlocked && leftAt > 0 && android.os.SystemClock.elapsedRealtime() - leftAt > LOCK_GRACE) unlocked = false;
+        leftAt = 0;
+        if (unlocked) return;
+        if (cover != null && coverOwner == activity && cover.isShowing()) return;
+        showCover(activity);
+        promptUnlock();
+    }
+
+    private static void showCover(android.app.Activity activity) {
+        android.app.Dialog dialog = new android.app.Dialog(activity, android.R.style.Theme_DeviceDefault_NoActionBar);
+        android.widget.Button button = new android.widget.Button(activity);
+        button.setText("Buka kunci Temygram");
+        button.setOnClickListener(v -> {
+            prompting = false;
+            promptUnlock();
+        });
+        android.widget.FrameLayout layout = new android.widget.FrameLayout(activity);
+        layout.setBackgroundColor(Color.BLACK);
+        layout.addView(button, new android.widget.FrameLayout.LayoutParams(-2, -2, android.view.Gravity.CENTER));
+        dialog.setContentView(layout);
+        dialog.setCancelable(false);
+        dialog.setOnKeyListener((d, keyCode, event) -> {
+            if (keyCode == android.view.KeyEvent.KEYCODE_BACK) {
+                if (event.getAction() == android.view.KeyEvent.ACTION_UP) activity.moveTaskToBack(true);
+                return true;
+            }
+            return false;
+        });
+        dialog.show();
+        if (dialog.getWindow() != null) dialog.getWindow().setLayout(-1, -1);
+        cover = dialog;
+        coverOwner = activity;
+        prompting = false;
+    }
+
+    private static void promptUnlock() {
+        if (prompting) return;
+        prompting = true;
+        authenticate("Buka Temygram", () -> {
+            prompting = false;
+            unlocked = true;
+            leftAt = 0;
+            try {
+                if (cover != null) cover.dismiss();
+            } catch (Exception ignored) {
+            }
+            cover = null;
+            coverOwner = null;
+        }, () -> prompting = false);
+    }
+
+    // ---- pantau nama dan username ----''')
+
+edit(L, "        super.onResume();\n        WidgetMedia.onAppPaused(false);\n",
+     "        super.onResume();\n        TemyTools.lockResume(this);\n        WidgetMedia.onAppPaused(false);\n")
+edit(L, "        super.onPause();\n        isResumed = false;\n        WidgetMedia.onAppPaused(true);\n",
+     "        super.onPause();\n        TemyTools.lockPause();\n        isResumed = false;\n        WidgetMedia.onAppPaused(true);\n")
+print("Keluar massal dan kunci aplikasi sukses")
