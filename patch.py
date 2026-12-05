@@ -880,3 +880,414 @@ edit(J + "ui/TemyUI.java", "    // Tebakan kasar dari urutan ID, bukan data resm
 edit(D, 'SpannableStringBuilder ssb = new SpannableStringBuilder("Temygram");\n',
      'SpannableStringBuilder ssb = new SpannableStringBuilder("  Temygram");\n                ssb.setSpan(new ImageSpan(TemyUI.smallIcon()), 0, 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);\n')
 print("Ikon judul sukses")
+
+# ===== Alat Temygram: pantau identitas, kalkulator, QRIS, kunci chat, sensor, baca semua, cache =====
+(root / (J + "ui/TemyQris.java")).write_text("""package org.telegram.ui;
+
+// Ubah payload QRIS statis jadi bernominal (format EMV: tag 2 digit, panjang 2 digit, isi)
+public class TemyQris {
+    public static String crc(String s) {
+        int c = 0xFFFF;
+        for (byte b : s.getBytes(java.nio.charset.StandardCharsets.UTF_8)) {
+            c ^= (b & 0xFF) << 8;
+            for (int i = 0; i < 8; i++) c = (c & 0x8000) != 0 ? (c << 1) ^ 0x1021 : c << 1;
+            c &= 0xFFFF;
+        }
+        return String.format(java.util.Locale.US, "%04X", c);
+    }
+
+    private static java.util.LinkedHashMap<String, String> parse(String s) {
+        java.util.LinkedHashMap<String, String> map = new java.util.LinkedHashMap<>();
+        int i = 0;
+        while (i < s.length()) {
+            String tag = s.substring(i, i + 2);
+            int len = Integer.parseInt(s.substring(i + 2, i + 4));
+            map.put(tag, s.substring(i + 4, i + 4 + len));
+            i += 4 + len;
+        }
+        return map;
+    }
+
+    public static boolean valid(String s) {
+        try {
+            int n = s.length();
+            return s.startsWith("000201") && s.substring(n - 8, n - 4).equals("6304")
+                    && crc(s.substring(0, n - 4)).equalsIgnoreCase(s.substring(n - 4)) && parse(s).containsKey("58");
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    public static String merchant(String s) {
+        String name = parse(s).get("59");
+        return name == null ? "-" : name;
+    }
+
+    private static String field(String tag, String value) {
+        return tag + String.format(java.util.Locale.US, "%02d", value.length()) + value;
+    }
+
+    public static String withAmount(String s, long amount) {
+        java.util.LinkedHashMap<String, String> map = parse(s);
+        map.put("01", "12");
+        for (String tag : new String[]{"54", "55", "56", "57", "63"}) map.remove(tag);
+        StringBuilder out = new StringBuilder();
+        for (java.util.Map.Entry<String, String> e : map.entrySet()) {
+            if (e.getKey().equals("58")) out.append(field("54", String.valueOf(amount)));
+            out.append(field(e.getKey(), e.getValue()));
+        }
+        out.append("6304");
+        return out + crc(out.toString());
+    }
+}
+""", encoding="utf-8")
+
+(root / (J + "ui/TemyTools.java")).write_text("""package org.telegram.ui;
+
+import android.content.Context;
+import android.content.Intent;
+import android.content.SharedPreferences;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
+import android.graphics.Canvas;
+import android.graphics.Color;
+import android.graphics.Paint;
+import android.net.Uri;
+import android.provider.MediaStore;
+import android.text.InputType;
+import android.widget.EditText;
+import android.widget.ImageView;
+import android.widget.LinearLayout;
+import android.widget.Toast;
+
+import androidx.annotation.NonNull;
+import androidx.biometric.BiometricPrompt;
+import androidx.core.content.ContextCompat;
+
+import com.google.zxing.BarcodeFormat;
+import com.google.zxing.BinaryBitmap;
+import com.google.zxing.DecodeHintType;
+import com.google.zxing.EncodeHintType;
+import com.google.zxing.MultiFormatReader;
+import com.google.zxing.RGBLuminanceSource;
+import com.google.zxing.common.BitMatrix;
+import com.google.zxing.common.HybridBinarizer;
+import com.google.zxing.qrcode.QRCodeWriter;
+
+import org.telegram.messenger.AndroidUtilities;
+import org.telegram.messenger.ApplicationLoader;
+import org.telegram.messenger.UserObject;
+import org.telegram.tgnet.TLRPC;
+import org.telegram.ui.ActionBar.AlertDialog;
+import org.telegram.ui.ActionBar.BaseFragment;
+import org.telegram.ui.ActionBar.Theme;
+
+public class TemyTools {
+    public static final int PICK_QRIS = 7742;
+
+    private static SharedPreferences prefs() {
+        return ApplicationLoader.applicationContext.getSharedPreferences("temy", Context.MODE_PRIVATE);
+    }
+
+    private static void toast(String text) {
+        Toast.makeText(ApplicationLoader.applicationContext, text, Toast.LENGTH_LONG).show();
+    }
+
+    private static EditText input(BaseFragment f, String hint, boolean number) {
+        EditText e = new EditText(f.getParentActivity());
+        e.setHint(hint);
+        if (number) e.setInputType(InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_FLAG_DECIMAL);
+        e.setTextColor(Theme.getColor(Theme.key_dialogTextBlack));
+        e.setHintTextColor(Theme.getColor(Theme.key_dialogTextHint));
+        return e;
+    }
+
+    private static LinearLayout column(BaseFragment f, android.view.View... views) {
+        LinearLayout l = new LinearLayout(f.getParentActivity());
+        l.setOrientation(LinearLayout.VERTICAL);
+        l.setPadding(AndroidUtilities.dp(22), 0, AndroidUtilities.dp(22), 0);
+        for (android.view.View v : views) l.addView(v);
+        return l;
+    }
+
+    public static void menu(BaseFragment f) {
+        boolean censor = prefs().getBoolean("censor", false);
+        CharSequence[] items = {"Kalkulator fee rekber", "QRIS dinamis", "Tandai semua dibaca", "Bersihkan cache",
+                censor ? "Sensor email dan nomor: ON" : "Sensor email dan nomor: OFF"};
+        new AlertDialog.Builder(f.getParentActivity()).setTitle("Alat Temygram").setItems(items, (d, which) -> {
+            if (which == 0) fee(f);
+            else if (which == 1) qris(f);
+            else if (which == 2) {
+                f.getMessagesStorage().readAllDialogs(-1);
+                toast("Semua chat ditandai dibaca");
+            } else if (which == 3) {
+                f.presentFragment(new CacheControlActivity());
+            } else {
+                prefs().edit().putBoolean("censor", !censor).apply();
+                toast(censor ? "Sensor mati" : "Sensor aktif, geser daftar chat untuk memperbarui");
+            }
+        }).show();
+    }
+
+    private static String rupiah(long v) {
+        return "Rp" + String.format(java.util.Locale.US, "%,d", v).replace(',', '.');
+    }
+
+    private static void fee(BaseFragment f) {
+        EditText amount = input(f, "Nominal transaksi", true);
+        EditText percent = input(f, "Fee persen (contoh 2.5)", true);
+        EditText flat = input(f, "Fee tetap (Rp)", true);
+        percent.setText(prefs().getString("fee_percent", ""));
+        flat.setText(prefs().getString("fee_flat", ""));
+        new AlertDialog.Builder(f.getParentActivity()).setTitle("Kalkulator fee rekber").setView(column(f, amount, percent, flat))
+                .setPositiveButton("Salin hasil", (d, w) -> {
+                    try {
+                        long a = Long.parseLong(amount.getText().toString().trim());
+                        String p = percent.getText().toString().trim(), x = flat.getText().toString().trim();
+                        long fee = Math.round(a * (p.isEmpty() ? 0 : Double.parseDouble(p)) / 100) + (x.isEmpty() ? 0 : Long.parseLong(x));
+                        prefs().edit().putString("fee_percent", p).putString("fee_flat", x).apply();
+                        String text = "Nominal: " + rupiah(a) + "\\nFee rekber: " + rupiah(fee) + "\\nTotal transfer: " + rupiah(a + fee);
+                        AndroidUtilities.addToClipboard(text);
+                        toast(text);
+                    } catch (Exception e) {
+                        toast("Angka tidak valid");
+                    }
+                }).setNegativeButton("Batal", null).show();
+    }
+
+    private static void pickQris(BaseFragment f) {
+        Intent intent = new Intent(Intent.ACTION_GET_CONTENT);
+        intent.setType("image/*");
+        f.startActivityForResult(intent, PICK_QRIS);
+    }
+
+    public static void qris(BaseFragment f) {
+        String saved = prefs().getString("qris", null);
+        if (saved == null) {
+            pickQris(f);
+            return;
+        }
+        EditText amount = input(f, "Nominal (Rp)", false);
+        amount.setInputType(InputType.TYPE_CLASS_NUMBER);
+        new AlertDialog.Builder(f.getParentActivity()).setTitle("QRIS: " + TemyQris.merchant(saved)).setView(column(f, amount))
+                .setPositiveButton("Buat QR", (d, w) -> {
+                    try {
+                        long a = Long.parseLong(amount.getText().toString().trim());
+                        if (a <= 0) throw new IllegalArgumentException();
+                        showQr(f, TemyQris.merchant(saved), a, TemyQris.withAmount(saved, a));
+                    } catch (Exception e) {
+                        toast("Nominal tidak valid");
+                    }
+                })
+                .setNeutralButton("Ganti QRIS", (d, w) -> pickQris(f))
+                .setNegativeButton("Batal", null).show();
+    }
+
+    private static void showQr(BaseFragment f, String name, long amount, String payload) throws Exception {
+        java.util.Map<EncodeHintType, Object> hints = new java.util.HashMap<>();
+        hints.put(EncodeHintType.MARGIN, 2);
+        BitMatrix m = new QRCodeWriter().encode(payload, BarcodeFormat.QR_CODE, 800, 800, hints);
+        Bitmap bmp = Bitmap.createBitmap(800, 920, Bitmap.Config.ARGB_8888);
+        bmp.eraseColor(Color.WHITE);
+        for (int x = 0; x < 800; x++) {
+            for (int y = 0; y < 800; y++) {
+                if (m.get(x, y)) bmp.setPixel(x, y, Color.BLACK);
+            }
+        }
+        Canvas canvas = new Canvas(bmp);
+        Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        paint.setColor(Color.BLACK);
+        paint.setTextAlign(Paint.Align.CENTER);
+        paint.setTextSize(38);
+        canvas.drawText(name, 400, 840, paint);
+        paint.setTextSize(48);
+        canvas.drawText(rupiah(amount), 400, 900, paint);
+        ImageView image = new ImageView(f.getParentActivity());
+        image.setImageBitmap(bmp);
+        image.setAdjustViewBounds(true);
+        new AlertDialog.Builder(f.getParentActivity()).setView(column(f, image))
+                .setPositiveButton("Simpan ke galeri", (d, w) -> {
+                    try {
+                        String url = MediaStore.Images.Media.insertImage(f.getParentActivity().getContentResolver(), bmp, "QRIS " + amount, "Temygram");
+                        toast(url != null ? "Tersimpan di galeri" : "Gagal menyimpan");
+                    } catch (Exception e) {
+                        toast("Gagal menyimpan, cek izin penyimpanan");
+                    }
+                })
+                .setNegativeButton("Tutup", null).show();
+    }
+
+    public static void onQrisPicked(BaseFragment f, Uri uri) {
+        try (java.io.InputStream in = ApplicationLoader.applicationContext.getContentResolver().openInputStream(uri)) {
+            Bitmap bmp = BitmapFactory.decodeStream(in);
+            float scale = Math.min(1f, 1600f / Math.max(bmp.getWidth(), bmp.getHeight()));
+            bmp = Bitmap.createScaledBitmap(bmp, Math.round(bmp.getWidth() * scale), Math.round(bmp.getHeight() * scale), true);
+            int w = bmp.getWidth(), h = bmp.getHeight();
+            int[] pixels = new int[w * h];
+            bmp.getPixels(pixels, 0, w, 0, 0, w, h);
+            java.util.Map<DecodeHintType, Object> hints = new java.util.HashMap<>();
+            hints.put(DecodeHintType.TRY_HARDER, Boolean.TRUE);
+            String text = new MultiFormatReader().decode(new BinaryBitmap(new HybridBinarizer(new RGBLuminanceSource(w, h, pixels))), hints).getText();
+            if (!TemyQris.valid(text)) {
+                toast("Itu bukan QRIS yang valid");
+                return;
+            }
+            prefs().edit().putString("qris", text).apply();
+            qris(f);
+        } catch (Exception e) {
+            toast("QR tidak terbaca, pakai gambar yang lebih jelas");
+        }
+    }
+
+    // ---- sensor daftar chat ----
+    public static CharSequence censor(CharSequence text) {
+        if (text == null || !prefs().getBoolean("censor", false)) return text;
+        java.util.regex.Matcher m = java.util.regex.Pattern.compile("[^\\\\s@]+@[^\\\\s]+|(\\\\+62|\\\\b08)[0-9 -]{7,}[0-9]").matcher(text);
+        android.text.SpannableStringBuilder out = null;
+        int shift = 0;
+        while (m.find()) {
+            if (out == null) out = new android.text.SpannableStringBuilder(text);
+            out.replace(m.start() + shift, m.end() + shift, "[disensor]");
+            shift += 10 - (m.end() - m.start());
+        }
+        return out == null ? text : out;
+    }
+
+    // ---- kunci chat ----
+    public static boolean isLocked(int account, long dialogId) {
+        return prefs().getBoolean("lock" + account + "_" + dialogId, false);
+    }
+
+    public static void authenticate(Runnable success, Runnable fail) {
+        try {
+            BiometricPrompt prompt = new BiometricPrompt(LaunchActivity.instance, ContextCompat.getMainExecutor(ApplicationLoader.applicationContext), new BiometricPrompt.AuthenticationCallback() {
+                @Override
+                public void onAuthenticationSucceeded(@NonNull BiometricPrompt.AuthenticationResult result) {
+                    success.run();
+                }
+
+                @Override
+                public void onAuthenticationError(int code, @NonNull CharSequence message) {
+                    toast(message.toString());
+                    fail.run();
+                }
+            });
+            prompt.authenticate(new BiometricPrompt.PromptInfo.Builder().setTitle("Chat terkunci").setDeviceCredentialAllowed(true).build());
+        } catch (Exception e) {
+            toast("Aktifkan kunci layar atau sidik jari di HP");
+            fail.run();
+        }
+    }
+
+    // ---- pantau nama dan username ----
+    private static String identity(TLRPC.User user) {
+        String username = UserObject.getPublicUsername(user);
+        return UserObject.getUserName(user) + (username == null ? " (tanpa username)" : " (@" + username + ")");
+    }
+
+    public static void profileMenu(BaseFragment f, int account, long dialogId, String fullInfo) {
+        boolean locked = isLocked(account, dialogId);
+        String watchKey = "watch" + account + "_" + dialogId;
+        boolean watched = prefs().contains(watchKey);
+        java.util.ArrayList<CharSequence> items = new java.util.ArrayList<>();
+        items.add("Salin info lengkap");
+        items.add(locked ? "Buka kunci chat ini" : "Kunci chat ini");
+        if (dialogId > 0) items.add(watched ? "Berhenti pantau nama" : "Pantau nama dan username");
+        new AlertDialog.Builder(f.getParentActivity()).setItems(items.toArray(new CharSequence[0]), (d, which) -> {
+            if (which == 0) {
+                AndroidUtilities.addToClipboard(fullInfo);
+                toast("Info disalin");
+            } else if (which == 1) {
+                authenticate(() -> {
+                    prefs().edit().putBoolean("lock" + account + "_" + dialogId, !locked).apply();
+                    toast(locked ? "Kunci dibuka" : "Chat dikunci");
+                }, () -> {});
+            } else if (watched) {
+                prefs().edit().remove(watchKey).apply();
+                toast("Tidak dipantau lagi");
+            } else {
+                TLRPC.User user = f.getMessagesController().getUser(dialogId);
+                if (user != null) {
+                    prefs().edit().putString(watchKey, identity(user)).apply();
+                    toast("Dipantau");
+                }
+            }
+        }).show();
+    }
+
+    public static void checkWatched(BaseFragment f, int account) {
+        if (f.getParentActivity() == null) return;
+        String prefix = "watch" + account + "_";
+        StringBuilder changes = new StringBuilder();
+        for (java.util.Map.Entry<String, ?> entry : prefs().getAll().entrySet()) {
+            if (!entry.getKey().startsWith(prefix)) continue;
+            long id = Long.parseLong(entry.getKey().substring(prefix.length()));
+            TLRPC.User user = f.getMessagesController().getUser(id);
+            if (user == null || user.min) continue;
+            String now = identity(user);
+            if (!now.equals(entry.getValue())) {
+                changes.append("ID ").append(id).append("\\nDulu: ").append(entry.getValue()).append("\\nSekarang: ").append(now).append("\\n\\n");
+                prefs().edit().putString(entry.getKey(), now).apply();
+            }
+        }
+        if (changes.length() > 0) {
+            new AlertDialog.Builder(f.getParentActivity()).setTitle("Identitas berubah").setMessage(changes.toString().trim())
+                    .setPositiveButton("OK", null).show();
+        }
+    }
+}
+""", encoding="utf-8")
+
+# menu utama
+edit(D, '            io.add(R.drawable.msg_openprofile, "Chat via ID", this::temyChatById);\n',
+        '            io.add(R.drawable.msg_openprofile, "Chat via ID", this::temyChatById);\n            io.add(R.drawable.msg_customize, "Alat Temygram", () -> TemyTools.menu(this));\n')
+edit(D, "        if (requestCode == 7741) {\n", """        if (requestCode == TemyTools.PICK_QRIS) {
+            if (resultCode == Activity.RESULT_OK && data != null && data.getData() != null) {
+                TemyTools.onQrisPicked(this, data.getData());
+            }
+            return;
+        }
+        if (requestCode == 7741) {
+""")
+edit(J + "ui/MainTabsActivity.java", "if (requestCode == 7741 && dialogsActivity != null) {",
+     "if ((requestCode == 7741 || requestCode == TemyTools.PICK_QRIS) && dialogsActivity != null) {")
+edit(D, "        temyRefresh();\n    }\n" if False else "    private void temyRefresh() {\n", "    private void temyRefresh() {\n        TemyTools.checkWatched(this, currentAccount);\n")
+
+# tahan baris ID = menu
+edit(P, """            AndroidUtilities.addToClipboard(getProfileFullInfo());
+            android.widget.Toast.makeText(getParentActivity(), "Info disalin", android.widget.Toast.LENGTH_SHORT).show();
+""", """            TemyTools.profileMenu(this, currentAccount, userId != 0 ? userId : -chatId, getProfileFullInfo());
+""")
+
+# gerbang kunci di layar chat; preview dimatikan untuk chat terkunci
+edit(C, "    public void onResume() {\n        super.onResume();\n        checkShowBlur(false);\n",
+        """    public void onResume() {
+        super.onResume();
+        if (!temyUnlocked && fragmentView != null && TemyTools.isLocked(currentAccount, dialog_id)) {
+            fragmentView.setVisibility(View.INVISIBLE);
+            if (!temyAsking) {
+                temyAsking = true;
+                TemyTools.authenticate(() -> {
+                    temyUnlocked = true;
+                    temyAsking = false;
+                    fragmentView.setVisibility(View.VISIBLE);
+                }, () -> {
+                    temyAsking = false;
+                    finishFragment();
+                });
+            }
+        }
+        checkShowBlur(false);
+""")
+edit(C, "    private boolean temyHideSender;\n", "    private boolean temyHideSender;\n    private boolean temyUnlocked;\n    private boolean temyAsking;\n")
+edit(D, "    public boolean showChatPreview(DialogCell cell) {\n",
+        """    public boolean showChatPreview(DialogCell cell) {
+        if (TemyTools.isLocked(currentAccount, cell.getDialogId())) {
+            return false;
+        }
+""")
+
+# sensor di daftar chat
+edit(J + "ui/Cells/DialogCell.java", "            Layout.Alignment align = isForum && LocaleController.isRTL ? Layout.Alignment.ALIGN_OPPOSITE : Layout.Alignment.ALIGN_NORMAL;\n            if ((useForceThreeLines || SharedConfig.useThreeLinesLayout) && !hasTags()) {\n                if (thumbsCount > 0 && messageNameString != null) {",
+     "            messageStringFinal = org.telegram.ui.TemyTools.censor(messageStringFinal);\n            Layout.Alignment align = isForum && LocaleController.isRTL ? Layout.Alignment.ALIGN_OPPOSITE : Layout.Alignment.ALIGN_NORMAL;\n            if ((useForceThreeLines || SharedConfig.useThreeLinesLayout) && !hasTags()) {\n                if (thumbsCount > 0 && messageNameString != null) {")
+print("Alat Temygram sukses")
